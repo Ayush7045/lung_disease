@@ -1,0 +1,61 @@
+# Python
+__pycache__/
+*.py[cod]
+*.pyd
+*.so
+*.dylib
+*.egg-info/
+.eggs/
+*.egg
+*.log
+build/
+dist/
+pip-wheel-metadata/
+
+# Virtual environments
+.venv/
+venv/
+env/
+ENV/
+*.env
+
+# IDE/editor
+.vscode/
+.idea/
+*.code-workspace
+
+# Project data & artifacts (do not version large datasets or outputs)
+raw_data/
+data/
+data_subset/
+data_subset_balanced/
+checkpoints/
+checkpoints_local/
+logs/
+logs_local/
+evaluation_results/
+explanation_results/
+notebooks/.ipynb_checkpoints/
+
+# Model files / exports
+*.pth
+*.pt
+*.ckpt
+*.onnx
+*.tflite
+
+# TensorBoard events
+events.out.tfevents.*
+
+# Caches & OS files
+.cache/
+*.cache/
+.DS_Store
+Thumbs.db
+
+# Archives
+*.zip
+*.tar
+*.tar.gz
+*.7z
+
