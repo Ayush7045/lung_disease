@@ -29,11 +29,11 @@ def calculate_class_weights(data_loader, num_classes: int, device: str = 'cuda',
     """Class weights based on known data distribution (INSTANT + RELIABLE)"""
     print("Setting class weights for imbalanced data...")
     
-    # Top 5 distribution with LIMITED "No Finding" (~20,000 samples)
-    # No Finding: ~20,000 (limited), Infiltration: 13,183, Atelectasis: 11,545
+    # Top 5 distribution with FULL "No Finding" (60,361 samples - no limit!)
+    # No Finding: 60,361, Infiltration: 13,183, Atelectasis: 11,545
     # Effusion: 9,264, Consolidation: 3,445
     class_names = ['No Finding', 'Infiltration', 'Atelectasis', 'Effusion', 'Consolidation']
-    class_counts = torch.tensor([20000, 13183, 11545, 9264, 3445], dtype=torch.float32)
+    class_counts = torch.tensor([60361, 13183, 11545, 9264, 3445], dtype=torch.float32)
     
     if num_classes != 5:
         raise ValueError(f"Only 5 classes are supported. Got num_classes={num_classes}")

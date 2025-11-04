@@ -1,14 +1,14 @@
-# Configuration for FULL Top 5 training with LIMITED "No Finding" class
-# IMPROVED VERSION: Balanced dataset, strong regularization, no early stopping
-data_dir: "data_top5"
+# Configuration for FULL Top 5 training with ALL "No Finding" samples
+# Using complete dataset: 60,361 No Finding + other classes = ~97,798 total
+data_dir: "data_top5_full"
 num_classes: 5
 num_prototypes: 10
 batch_size: 16
-learning_rate: 3e-4  # Slightly higher for faster learning
-num_epochs: 50  # Increased for full training without early stopping
+learning_rate: 1e-4  # Match the successful 60% run
+num_epochs: 15  # Short run - stop before overfitting like before
 device: "cuda"
-checkpoint_dir: "checkpoints_full_top5"
-log_dir: "logs_full_top5"
+checkpoint_dir: "checkpoints_top5_full_nofinding"
+log_dir: "logs_top5_full_nofinding"
 save_base_model: true
 
 # Model architecture
@@ -16,13 +16,13 @@ model_type: "prototype_cnn"
 backbone: "efficientnet_b4"
 freeze_backbone: false
 
-# Training parameters - WITH FOCAL LOSS (Better for class imbalance)
-weight_decay: 1e-4  # Regularization
+# Training parameters - MATCH 60% RUN + FOCAL LOSS
+weight_decay: 0.01  # Match AdamW default from 60% run
 grad_clip: 1.0
 proto_weight: 0.1
 lambda_reg: 0.01
-dropout: 0.3
-focal_gamma: 2.0  # Focal loss focusing parameter (2.0 = standard)
+dropout: 0.5  # Match original
+focal_gamma: 2.0  # NEW: Focal loss (should prevent overfitting)
 
 # Data augmentation - ENHANCED
 use_augmentation: true
@@ -38,12 +38,14 @@ mixup_alpha: 0.2
 
 # Class names (Top 5 diseases)
 class_names:
-  - "No Finding"      # Limited to ~20,000 samples
+  - "No Finding"      # ALL 60,361 samples (no limit!)
   - "Infiltration"    # ~13,183 samples
   - "Atelectasis"     # ~11,545 samples
   - "Effusion"        # ~9,264 samples
   - "Consolidation"   # ~3,445 samples
 
+# Total: ~97,798 images (much more data than limited version!)
+
 # Data preparation command:
-# python src/prepare_full_dataset.py --mode full --num-classes 5 --limit-no-finding 20000 --output-dir data_top5
+# python src/prepare_full_dataset.py --mode full --output-dir data_top5_full
 
