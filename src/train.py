@@ -8,15 +8,17 @@ from typing import Dict, Tuple, Optional
 import os
 from tqdm import tqdm
 import numpy as np
+import pandas as pd
 
 from model import create_model
 from preprocessing import get_data_loaders
 
 class EvidentialLoss(nn.Module):
-    def __init__(self, num_classes: int, lambda_reg: float = 0.1):
+    def __init__(self, num_classes: int, lambda_reg: float = 0.1, class_weights: Optional[torch.Tensor] = None):
         super().__init__()
         self.num_classes = num_classes
         self.lambda_reg = lambda_reg
+        self.class_weights = class_weights  # NEW: Class weights for imbalance
         
     def forward(self, 
                 outputs: Dict[str, torch.Tensor],
@@ -47,23 +49,77 @@ class EvidentialLoss(nn.Module):
         # Total loss
         loss = A + reg
         
+        # NEW: Apply class weights if available
+        if self.class_weights is not None:
+            class_weights_expanded = self.class_weights[targets]  # Get weights for each sample
+            loss = loss * class_weights_expanded
+        
         return loss.mean(), {
             'kl_div': A.mean(),
             'reg': reg.mean()
         }
 
-class PrototypeLoss(nn.Module):
-    def __init__(self, temperature: float = 1.0):
-        """Stable prototype loss using CE over class logits with temperature."""
+class FocalLoss(nn.Module):
+    def __init__(self, gamma: float = 2.0, alpha: Optional[torch.Tensor] = None, reduction: str = 'mean'):
+        """
+        Focal Loss for handling class imbalance.
+        
+        Args:
+            gamma: Focusing parameter (higher = more focus on hard examples). Default: 2.0
+            alpha: Optional class weights. Default: None (equal weights)
+            reduction: 'mean', 'sum', or 'none'
+        """
         super().__init__()
-        self.temperature = temperature
+        self.gamma = gamma
+        self.alpha = alpha
+        self.reduction = reduction
+    
+    def forward(self, logits: torch.Tensor, targets: torch.Tensor) -> torch.Tensor:
+        """
+        Args:
+            logits: Model predictions (batch_size, num_classes) - raw logits
+            targets: Ground truth labels (batch_size,)
+        
+        Returns:
+            Focal loss value
+        """
+        # Compute cross entropy loss first
+        ce_loss = F.cross_entropy(logits, targets, reduction='none')
+        
+        # Get probabilities
+        p = torch.exp(-ce_loss)  # probability of correct class
+        
+        # Compute focal weight: (1 - p)^gamma
+        focal_weight = (1 - p) ** self.gamma
+        
+        # Apply focal weight
+        focal_loss = focal_weight * ce_loss
+        
+        # Apply alpha (class weights) if provided
+        if self.alpha is not None:
+            alpha_t = self.alpha[targets]
+            focal_loss = alpha_t * focal_loss
+        
+        # Apply reduction
+        if self.reduction == 'mean':
+            return focal_loss.mean()
+        elif self.reduction == 'sum':
+            return focal_loss.sum()
+        else:
+            return focal_loss
+
+class PrototypeLoss(nn.Module):
+    def __init__(self, gamma: float = 2.0, alpha: Optional[torch.Tensor] = None):
+        """Prototype loss using Focal Loss for better class balance."""
+        super().__init__()
+        self.focal_loss = FocalLoss(gamma=gamma, alpha=alpha)
 
     def forward(self,
                 outputs: Dict[str, torch.Tensor],
                 targets: torch.Tensor) -> Tuple[torch.Tensor, Dict[str, torch.Tensor]]:
-        logits = outputs['logits'] / self.temperature
-        ce = F.cross_entropy(logits, targets)
-        return ce, {'ce': ce}
+        logits = outputs['logits']
+        focal = self.focal_loss(logits, targets)
+        return focal, {'focal': focal}
 
 class Trainer:
     def __init__(self,
@@ -72,30 +128,37 @@ class Trainer:
                  val_loader: DataLoader,
                  num_classes: int,
                  learning_rate: float = 1e-4,
+                 weight_decay: float = 1e-3,
                  num_epochs: int = 100,
                  device: str = 'cuda',
                  checkpoint_dir: str = 'checkpoints',
                  log_dir: str = 'logs',
                  proto_weight: float = 0.1,
-                 grad_clip: float = 1.0):
+                 lambda_reg: float = 0.1,
+                 grad_clip: float = 1.0,
+                 class_weights: Optional[torch.Tensor] = None):
         self.model = model.to(device)
         self.train_loader = train_loader
         self.val_loader = val_loader
+        self.num_classes = num_classes
         self.device = device
         self.num_epochs = num_epochs
         self.proto_weight = proto_weight
+        self.lambda_reg = lambda_reg
         self.grad_clip = grad_clip
+        self.class_weights = class_weights
         
-        # Create optimizers
-        self.optimizer = optim.AdamW(model.parameters(), lr=learning_rate)
+        # Create optimizers with configurable weight_decay
+        self.optimizer = optim.AdamW(model.parameters(), lr=learning_rate, weight_decay=weight_decay)
         self.scheduler = optim.lr_scheduler.CosineAnnealingLR(
             self.optimizer,
             T_max=num_epochs
         )
         
-        # Create loss functions
-        self.evidential_loss = EvidentialLoss(num_classes=num_classes)
-        self.prototype_loss = PrototypeLoss(temperature=1.0)
+        # Create loss functions WITH lambda_reg and Focal Loss
+        self.evidential_loss = EvidentialLoss(num_classes=num_classes, lambda_reg=lambda_reg, class_weights=class_weights)
+        # Use Focal Loss (gamma=2.0) for prototype loss - handles imbalance better
+        self.prototype_loss = PrototypeLoss(gamma=2.0, alpha=class_weights)
         
         # Setup logging and checkpointing
         os.makedirs(checkpoint_dir, exist_ok=True)
@@ -104,6 +167,9 @@ class Trainer:
         
         # Initialize best metrics
         self.best_val_loss = float('inf')
+        
+        # For resuming training
+        self.start_epoch = 0
         
     def train_epoch(self, epoch: int) -> Dict[str, float]:
         """Train for one epoch"""
@@ -214,13 +280,21 @@ class Trainer:
         }
     
     def save_checkpoint(self, epoch: int, metrics: Dict[str, float]):
-        """Save model checkpoint"""
+        """Save model checkpoint with enhanced metadata"""
         checkpoint = {
             'epoch': epoch,
             'model_state_dict': self.model.state_dict(),
             'optimizer_state_dict': self.optimizer.state_dict(),
             'scheduler_state_dict': self.scheduler.state_dict(),
-            'metrics': metrics
+            'metrics': metrics,
+            'config': {
+                'num_classes': self.num_classes,
+                'num_prototypes': 10,  # Default from model
+                'learning_rate': self.optimizer.param_groups[0]['lr'],
+                'dataset': 'top5_diseases',
+                'model_type': 'prototype_cnn',
+                'timestamp': pd.Timestamp.now().isoformat()
+            }
         }
         
         # Save latest checkpoint
@@ -236,10 +310,21 @@ class Trainer:
                 checkpoint,
                 os.path.join(self.checkpoint_dir, 'best.pth')
             )
+            print(f"✓ New best model saved! Val Loss: {metrics['val_loss']:.4f}")
+        
+        # Save base model for fine-tuning (every 10 epochs)
+        if hasattr(self, 'save_base_model') and self.save_base_model and epoch % 10 == 0:
+            base_checkpoint = checkpoint.copy()
+            base_checkpoint['config']['base_model'] = True
+            torch.save(
+                base_checkpoint,
+                os.path.join(self.checkpoint_dir, f'base_model_epoch_{epoch}.pth')
+            )
+            print(f"✓ Base model saved for fine-tuning at epoch {epoch}")
     
     def train(self):
         """Main training loop"""
-        for epoch in range(self.num_epochs):
+        for epoch in range(self.start_epoch, self.num_epochs):
             # Train for one epoch
             train_metrics = self.train_epoch(epoch)
             
@@ -261,17 +346,31 @@ class Trainer:
             for name, value in metrics.items():
                 print(f"{name}: {value:.4f}")
             print()
+            
+            # Track best model
+            current_val_loss = metrics.get('val_loss', float('inf'))
+            if current_val_loss < self.best_val_loss:
+                self.best_val_loss = current_val_loss
+                print(f"✓ Validation improved! Loss: {current_val_loss:.4f}")
+        
+        print(f"\n{'='*70}")
+        print("Training completed!")
+        print(f"Best model saved with val_loss: {self.best_val_loss:.4f}")
+        print(f"{'='*70}")
 
 def main():
-    # Configuration
+    # Configuration for Top 5 diseases
     config = {
-        'data_dir': 'data_subset_balanced',
-        'num_classes': 15,      # 14 diseases + "No Finding"
+        'data_dir': 'data_top5',
+        'num_classes': 5,       # Top 5 diseases
         'num_prototypes': 10,
-        'batch_size': 8,       # use 8 if OOM
+        'batch_size': 8,        # use 8 if OOM
         'learning_rate': 1e-4,
-        'num_epochs': 5,
-        'device': 'cuda' if torch.cuda.is_available() else 'cpu'
+        'num_epochs': 50,       # More epochs for better convergence
+        'device': 'cuda' if torch.cuda.is_available() else 'cpu',
+        'checkpoint_dir': 'checkpoints_top8',
+        'log_dir': 'logs_top8',
+        'save_base_model': True  # Save base model for fine-tuning
     }
     
     # Create data loaders
@@ -295,8 +394,13 @@ def main():
         num_classes=config['num_classes'],
         learning_rate=config['learning_rate'],
         num_epochs=config['num_epochs'],
-        device=config['device']
+        device=config['device'],
+        checkpoint_dir=config['checkpoint_dir'],
+        log_dir=config['log_dir']
     )
+    
+    # Add base model saving flag
+    trainer.save_base_model = config.get('save_base_model', False)
     
     # Start training
     trainer.train()

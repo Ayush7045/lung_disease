@@ -29,10 +29,12 @@ raw_data/
 data/
 data_subset/
 data_subset_balanced/
+data_full/
+data_top5/
 checkpoints/
-checkpoints_local/
+checkpoints_*/
 logs/
-logs_local/
+logs_*/
 evaluation_results/
 explanation_results/
 notebooks/.ipynb_checkpoints/
@@ -58,4 +60,28 @@ Thumbs.db
 *.tar
 *.tar.gz
 *.7z
+
+# Documentation files (optional - keep only essential docs)
+*.docx
+*.pdf
+
+# Temporary/debug documentation (don't push to GitHub)
+CODEBASE_CLEAN.md
+CODEBASE_STATUS.md
+FINAL_STATUS_READY_TO_TRAIN.md
+PREPROCESSING_FIX.md
+QUICK_START_CARD.txt
+READINESS_CHECKLIST.md
+RESTART_TRAINING_WITH_FOCAL_LOSS.md
+TOP5_SETUP_SUMMARY.md
+TRAINING_IMPROVEMENTS.md
+CLEANUP_FOR_GITHUB.bat
+CLEANUP_GUIDE.md
+GITHUB_README.md
+
+# Large data files
+*.png
+*.jpg
+*.jpeg
+*.csv
 
